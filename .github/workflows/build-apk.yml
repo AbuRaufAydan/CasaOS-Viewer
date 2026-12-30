@@ -1,9 +1,12 @@
 name: Build APK
 
+# Pola update seperti TailGit: sesudah yml ini masuk sekali,
+# update berikutnya cukup upload satu file Update-CasaOS-....zip
+# ke root repo, build langsung jalan sendiri, yml tidak diedit lagi.
 on:
   push:
     paths:
-      - 'CasaOS-Viewer-APK-v1.4.zip'
+      - 'Update-CasaOS-*.zip'
       - '.github/workflows/build-apk.yml'
   workflow_dispatch:
 
@@ -20,13 +23,34 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
-      - name: Cek zip project wajib ada
+      - name: Pilih zip update terbaru
+        id: pick
         run: |
-          test -s CasaOS-Viewer-APK-v1.4.zip || { echo "ZIP PROJECT TIDAK ADA, build dibatalkan. Upload CasaOS-Viewer-APK-v1.4.zip dulu."; exit 1; }
+          set -e
+          ZIP=""
+          for f in $(git diff-tree --no-commit-id --name-only -r HEAD 2>/dev/null || true); do
+            case "$f" in
+              Update-CasaOS-*.zip) if [ -f "$f" ]; then ZIP="$f"; fi ;;
+            esac
+          done
+          if [ -z "$ZIP" ]; then
+            ZIP=$(ls Update-CasaOS-*.zip 2>/dev/null | sort -V | tail -n 1 || true)
+          fi
+          if [ -z "$ZIP" ]; then
+            ZIP=$(ls CasaOS-Viewer-APK-v*.zip 2>/dev/null | sort -V | tail -n 1 || true)
+          fi
+          if [ -z "$ZIP" ]; then
+            echo "ZIP UPDATE TIDAK ADA, build dibatalkan. Upload file Update-CasaOS-....zip dulu."
+            exit 1
+          fi
+          echo "Zip dipilih: $ZIP"
+          echo "zip=$ZIP" >> "$GITHUB_OUTPUT"
 
       - name: Buka zip project
-        run: unzip -o CasaOS-Viewer-APK-v1.4.zip
+        run: unzip -o "${{ steps.pick.outputs.zip }}"
 
       - name: Cek file wajib ada
         run: |
