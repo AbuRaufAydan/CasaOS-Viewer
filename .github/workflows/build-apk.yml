@@ -3,13 +3,13 @@ name: Build APK
 on:
   push:
     paths:
-      - 'CasaOS-Viewer-APK-v1.3.zip'
-      - '.github/workflows/build-apk.yml'
+      - 'Update-CasaOS-*.zip'
+      - '.github/workflows/build-apk-baru-code19.yml'
   workflow_dispatch:
 
 concurrency:
   group: build-apk
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -17,16 +17,44 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
 
-      - name: Cek zip project wajib ada
+      - name: Cari zip update terbaru
+        id: zip
         run: |
-          test -s CasaOS-Viewer-APK-v1.3.zip || { echo "ZIP PROJECT TIDAK ADA, build dibatalkan. Upload CasaOS-Viewer-APK-v1.3.zip dulu."; exit 1; }
+          ZIP=$(ls Update-CasaOS-v*.zip 2>/dev/null | sort -V | tail -n 1)
+          test -n "$ZIP" || { echo "ZIP UPDATE TIDAK ADA, build dibatalkan. Upload Update-CasaOS-v1.4-code19.zip dulu."; exit 1; }
+          echo "Zip dipakai: $ZIP"
+          echo "zip=$ZIP" >> "$GITHUB_OUTPUT"
 
       - name: Buka zip project
-        run: unzip -o CasaOS-Viewer-APK-v1.3.zip
+        run: |
+          set -e
+          ZIP="${{ steps.zip.outputs.zip }}"
+          for f in \
+            CasaOS-Viewer-APK/settings.gradle \
+            CasaOS-Viewer-APK/build.gradle \
+            CasaOS-Viewer-APK/debug.keystore \
+            CasaOS-Viewer-APK/icon.png \
+            CasaOS-Viewer-APK/app/build.gradle \
+            CasaOS-Viewer-APK/app/src/main/AndroidManifest.xml \
+            CasaOS-Viewer-APK/app/src/main/java/com/kabow/casaosviewer/MainActivity.java \
+            CasaOS-Viewer-APK/app/src/main/java/com/kabow/casaosviewer/AppTabs.java \
+            CasaOS-Viewer-APK/app/src/main/java/com/kabow/casaosviewer/CasaLoginGate.java \
+            CasaOS-Viewer-APK/app/src/main/java/com/kabow/casaosviewer/SshTerminal.java \
+            CasaOS-Viewer-APK/app/src/main/java/com/kabow/casaosviewer/TermView.java
+          do
+            unzip -l "$ZIP" | grep -Fq "$f" || {
+              echo "ZIP TIDAK LENGKAP: $f tidak ada di $ZIP"
+              echo "Upload ulang zip update yang lengkap, jangan zip sebagian."
+              exit 1
+            }
+          done
+          rm -rf CasaOS-Viewer-APK
+          unzip -o "$ZIP"
+          echo "Zip lengkap, folder lama dibersihkan sebelum unzip."
 
       - name: Cek file wajib ada
         run: |
@@ -38,6 +66,10 @@ jobs:
           test -s CasaOS-Viewer-APK/app/build.gradle
           test -s CasaOS-Viewer-APK/app/src/main/AndroidManifest.xml
           test -s CasaOS-Viewer-APK/app/src/main/java/com/kabow/casaosviewer/MainActivity.java
+          test -s CasaOS-Viewer-APK/app/src/main/java/com/kabow/casaosviewer/AppTabs.java
+          test -s CasaOS-Viewer-APK/app/src/main/java/com/kabow/casaosviewer/CasaLoginGate.java
+          test -s CasaOS-Viewer-APK/app/src/main/java/com/kabow/casaosviewer/SshTerminal.java
+          test -s CasaOS-Viewer-APK/app/src/main/java/com/kabow/casaosviewer/TermView.java
           echo "Semua file wajib ada."
 
       - name: Set up JDK 17
@@ -51,12 +83,108 @@ jobs:
         with:
           gradle-version: '8.7'
           cache-provider: basic
+          cache-read-only: false
           validate-wrappers: false
           dependency-graph: disabled
 
+      - name: Anti gagal dan anti warning
+        run: |
+          set -e
+          GRADLE_HOME_DIR="${GRADLE_USER_HOME:-$HOME/.gradle}"
+          mkdir -p "$GRADLE_HOME_DIR/init.d"
+          cat > "$GRADLE_HOME_DIR/init.d/anti-gagal-warning.gradle" <<'EOF'
+          // Anti gagal 429/403 Maven Central di runner GitHub:
+          // download yang biasanya dari Maven Central diambil dari
+          // mirror Google dulu, Maven Central asli tetap paling
+          // belakang untuk file yang belum ada di mirror.
+          def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
+          def central = ~/^https:\/\/(repo\.maven\.apache\.org|repo1\.maven\.org)\/maven2\/?/
+          def fallbackName = 'mavenCentralBehindMirror'
+
+          def toMirror = { repos ->
+              def hasFallback = false
+              repos.all { repo ->
+                  if (repo.name == fallbackName) {
+                      return
+                  }
+                  if (repo.hasProperty('url') && repo.url != null) {
+                      def url = repo.url.toString()
+                      if (url =~ central) {
+                          repo.url = url.replaceFirst(central, mirror)
+                          if (!hasFallback) {
+                              hasFallback = true
+                              repos.maven { fallback ->
+                                  fallback.name = fallbackName
+                                  fallback.url = 'https://repo.maven.apache.org/maven2/'
+                              }
+                              return
+                          }
+                      }
+                  }
+                  def last = repos.findByName(fallbackName)
+                  if (hasFallback && last != null && !repos.last().is(last)) {
+                      repos.remove(last)
+                      repos.add(last)
+                  }
+              }
+          }
+
+          beforeSettings { settings ->
+              toMirror(settings.buildscript.repositories)
+              toMirror(settings.pluginManagement.repositories)
+              toMirror(settings.dependencyResolutionManagement.repositories)
+          }
+
+          allprojects { project ->
+              // buildscript saja: repository project diatur dari
+              // settings.gradle (FAIL_ON_PROJECT_REPOS), jangan disentuh.
+              toMirror(project.buildscript.repositories)
+              // Anti warning: matikan warning compiler Java
+              // (deprecation/unchecked) supaya log bersih.
+              project.tasks.withType(org.gradle.api.tasks.compile.JavaCompile).configureEach {
+                  options.deprecation = false
+                  options.compilerArgs.add('-Xlint:-all')
+              }
+          }
+          EOF
+          cat >> "$GRADLE_HOME_DIR/gradle.properties" <<'EOF'
+          systemProp.org.gradle.internal.repository.max.tentatives=5
+          systemProp.org.gradle.internal.repository.max.retries=5
+          systemProp.org.gradle.internal.repository.initial.backoff=3000
+          systemProp.org.gradle.internal.http.connectionTimeout=60000
+          systemProp.org.gradle.internal.http.socketTimeout=120000
+          org.gradle.warning.mode=none
+          EOF
+          echo "Mirror Maven Central aktif, retry download diperpanjang, warning compiler mati."
+
       - name: Build debug APK
         working-directory: CasaOS-Viewer-APK
-        run: gradle assembleDebug --no-daemon --stacktrace --warning-mode=none
+        run: |
+          attempt=1
+          max_attempts=4
+          while true; do
+            echo "Build percobaan $attempt dari $max_attempts"
+            set +e
+            gradle assembleDebug --no-daemon --stacktrace --warning-mode=none --console=plain 2>&1 | tee build.log
+            status=${PIPESTATUS[0]}
+            set -e
+            if [ "$status" -eq 0 ]; then
+              echo "Build berhasil pada percobaan $attempt."
+              break
+            fi
+            if [ "$attempt" -ge "$max_attempts" ]; then
+              echo "Build tetap gagal sesudah $max_attempts percobaan."
+              exit "$status"
+            fi
+            if ! grep -Eqi '429|403|Could not resolve|Could not GET|Could not download|Connection reset|timed out|Temporary failure|Unknown host' build.log; then
+              echo "Gagal bukan karena download/limit, berhenti supaya error aslinya kelihatan."
+              exit "$status"
+            fi
+            wait_seconds=$((attempt * 60))
+            echo "Download dependency kena limit/jaringan, tunggu ${wait_seconds} detik lalu coba lagi."
+            sleep "$wait_seconds"
+            attempt=$((attempt + 1))
+          done
 
       - name: Cek hasil APK
         run: |
