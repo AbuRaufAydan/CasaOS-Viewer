@@ -4,7 +4,7 @@ on:
   push:
     paths:
       - 'Update-CasaOS-*.zip'
-      - '.github/workflows/build-apk-baru-code19.yml'
+      - '.github/workflows/build-apk-baru-code20.yml'
   workflow_dispatch:
 
 concurrency:
@@ -25,7 +25,7 @@ jobs:
         id: zip
         run: |
           ZIP=$(ls Update-CasaOS-v*.zip 2>/dev/null | sort -V | tail -n 1)
-          test -n "$ZIP" || { echo "ZIP UPDATE TIDAK ADA, build dibatalkan. Upload Update-CasaOS-v1.4-code19.zip dulu."; exit 1; }
+          test -n "$ZIP" || { echo "ZIP UPDATE TIDAK ADA, build dibatalkan. Upload Update-CasaOS-v1.4-code20.zip dulu."; exit 1; }
           echo "Zip dipakai: $ZIP"
           echo "zip=$ZIP" >> "$GITHUB_OUTPUT"
 
@@ -139,11 +139,11 @@ jobs:
               // buildscript saja: repository project diatur dari
               // settings.gradle (FAIL_ON_PROJECT_REPOS), jangan disentuh.
               toMirror(project.buildscript.repositories)
-              // Anti warning: matikan warning compiler Java
-              // (deprecation/unchecked) supaya log bersih.
+              // Anti warning: warning deprecation compiler dimatikan
+              // lewat options.deprecation saja. Jangan tambah flag
+              // lint di sini, flag yang salah bikin compile gagal.
               project.tasks.withType(org.gradle.api.tasks.compile.JavaCompile).configureEach {
                   options.deprecation = false
-                  options.compilerArgs.add('-Xlint:-all')
               }
           }
           EOF
@@ -165,7 +165,7 @@ jobs:
           while true; do
             echo "Build percobaan $attempt dari $max_attempts"
             set +e
-            gradle assembleDebug --no-daemon --stacktrace --warning-mode=none --console=plain 2>&1 | tee build.log
+            gradle assembleDebug --no-daemon --warning-mode=none --console=plain 2>&1 | tee build.log
             status=${PIPESTATUS[0]}
             set -e
             if [ "$status" -eq 0 ]; then
