@@ -25,12 +25,36 @@ jobs:
         id: zip
         run: |
           ZIP=$(ls Update-CasaOS-v*.zip 2>/dev/null | sort -V | tail -n 1)
-          test -n "$ZIP" || { echo "ZIP UPDATE TIDAK ADA, build dibatalkan. Upload Update-CasaOS-v1.4-code17.zip dulu."; exit 1; }
+          test -n "$ZIP" || { echo "ZIP UPDATE TIDAK ADA, build dibatalkan. Upload Update-CasaOS-v1.4-code19.zip dulu."; exit 1; }
           echo "Zip dipakai: $ZIP"
           echo "zip=$ZIP" >> "$GITHUB_OUTPUT"
 
       - name: Buka zip project
-        run: unzip -o "${{ steps.zip.outputs.zip }}"
+        run: |
+          set -e
+          ZIP="${{ steps.zip.outputs.zip }}"
+          for f in \
+            CasaOS-Viewer-APK/settings.gradle \
+            CasaOS-Viewer-APK/build.gradle \
+            CasaOS-Viewer-APK/debug.keystore \
+            CasaOS-Viewer-APK/icon.png \
+            CasaOS-Viewer-APK/app/build.gradle \
+            CasaOS-Viewer-APK/app/src/main/AndroidManifest.xml \
+            CasaOS-Viewer-APK/app/src/main/java/com/kabow/casaosviewer/MainActivity.java \
+            CasaOS-Viewer-APK/app/src/main/java/com/kabow/casaosviewer/AppTabs.java \
+            CasaOS-Viewer-APK/app/src/main/java/com/kabow/casaosviewer/CasaLoginGate.java \
+            CasaOS-Viewer-APK/app/src/main/java/com/kabow/casaosviewer/SshTerminal.java \
+            CasaOS-Viewer-APK/app/src/main/java/com/kabow/casaosviewer/TermView.java
+          do
+            unzip -l "$ZIP" | grep -Fq "$f" || {
+              echo "ZIP TIDAK LENGKAP: $f tidak ada di $ZIP"
+              echo "Upload ulang zip update yang lengkap, jangan zip sebagian."
+              exit 1
+            }
+          done
+          rm -rf CasaOS-Viewer-APK
+          unzip -o "$ZIP"
+          echo "Zip lengkap, folder lama dibersihkan sebelum unzip."
 
       - name: Cek file wajib ada
         run: |
@@ -42,6 +66,10 @@ jobs:
           test -s CasaOS-Viewer-APK/app/build.gradle
           test -s CasaOS-Viewer-APK/app/src/main/AndroidManifest.xml
           test -s CasaOS-Viewer-APK/app/src/main/java/com/kabow/casaosviewer/MainActivity.java
+          test -s CasaOS-Viewer-APK/app/src/main/java/com/kabow/casaosviewer/AppTabs.java
+          test -s CasaOS-Viewer-APK/app/src/main/java/com/kabow/casaosviewer/CasaLoginGate.java
+          test -s CasaOS-Viewer-APK/app/src/main/java/com/kabow/casaosviewer/SshTerminal.java
+          test -s CasaOS-Viewer-APK/app/src/main/java/com/kabow/casaosviewer/TermView.java
           echo "Semua file wajib ada."
 
       - name: Set up JDK 17
